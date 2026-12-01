@@ -21,13 +21,14 @@
         }
     ],
     "support": {
+        "issues": "https://github.com/james2001/odtphp/issues",
         "source": "https://github.com/james2001/odtphp"
     },
     "require": {
         "php": "^5.3.3 || ^7.0 || ^8.0"
     },
     "require-dev": {
-        "phpunit/phpunit": "^4.8.36 || ^5.7.27 || ^6.5 || ^7.5 || ^8.5 || ^9.6"
+        "phpunit/phpunit": "^4.8.36 || ^5.7.27 || ^6.5 || ^7.5 || ^8.5.52 || ^9.6.33"
     },
     "suggest": {
         "ext-zip": "Used by the default ZIP_PROXY (Odtphp\\Zip\\PhpZipProxy); without it, set ZIP_PROXY to Odtphp\\Zip\\PclZipProxy"
