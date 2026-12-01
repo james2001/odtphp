@@ -391,6 +391,140 @@ final class OdfTest extends TestCase
         self::assertStringContainsString('No meta', $this->readFromOdt($this->save($odf), 'content.xml'));
     }
 
+    /**
+     * Variables of the headers and footers are in styles.xml.
+     */
+    public function testVariablesOfHeadersAndFooters(): void
+    {
+        $odf = new Odf($this->fixture('header.odt'));
+        self::assertTrue($odf->variableExists('company'));
+
+        $odf->setVars('company', 'ACME');
+        $styles = $this->readFromOdt($this->save($odf), 'styles.xml');
+
+        self::assertStringContainsString('<style:header><text:p>ACME</text:p></style:header>', $styles);
+    }
+
+    /**
+     * The entries added to the manifest use the prefix of the manifest.
+     */
+    public function testManifestWithAnotherPrefix(): void
+    {
+        $odf = new Odf($this->fixture('manifest-other-prefix.odt'));
+        $odf->setImage('logo', $this->fixture('images/red.png'));
+        $manifest = $this->readFromOdt($this->save($odf), 'META-INF/manifest.xml');
+
+        self::assertWellFormed($manifest);
+        self::assertStringContainsString('<m:file-entry m:full-path="Pictures/red.png" m:media-type="image/png"/>', $manifest);
+    }
+
+    /**
+     * The lengths must use a decimal point whatever the locale.
+     */
+    public function testImageSizesDoNotDependOnTheLocale(): void
+    {
+        $previous = (string) setlocale(LC_ALL, '0');
+        $locale = setlocale(LC_ALL, ['de_DE.UTF-8', 'de_DE.utf8', 'de_DE', 'fr_FR.UTF-8', 'fr_FR.utf8', 'fr_FR']);
+        if ($locale === false || localeconv()['decimal_point'] !== ',') {
+            setlocale(LC_ALL, $previous);
+            self::markTestSkipped('No locale with a decimal comma is installed.');
+        }
+        try {
+            $odf = new Odf($this->fixture('images.odt'));
+            $odf->setImage('logo', $this->fixture('images/red.png'));
+            $odf->setImage('other', $this->fixture('php.gif'), 1, 1.5, null, 0.5, 2.25);
+            $content = $this->readFromOdt($this->save($odf), 'content.xml');
+        } finally {
+            setlocale(LC_ALL, $previous);
+        }
+
+        self::assertWellFormed($content);
+        self::assertDoesNotMatchRegularExpression('/svg:(?:x|y|width|height)="[^"]*,/', $content, 'Lengths must use a decimal point.');
+        self::assertStringContainsString('svg:x="0.5cm" svg:y="2.25cm" svg:width="1.5cm"', $content);
+    }
+
+    /**
+     * cybermonde/odtphp#37: no notice nor deprecation, with both ZIP backends.
+     */
+    #[DataProvider('zipProxyProvider')]
+    public function testNoNoticeNorDeprecation(string $zipProxy): void
+    {
+        $errors = [];
+        set_error_handler(static function (int $level, string $message, string $file, int $line) use (&$errors): bool {
+            if (error_reporting() & $level) {
+                $errors[] = "$message at $file:$line";
+            }
+
+            return true;
+        });
+        $previous = error_reporting(-1);
+        try {
+            $odf = new Odf($this->fixture('nested-segments.odt'), ['ZIP_PROXY' => $zipProxy]);
+            $odf->setVars('titre', "Caf\xE9", true, 'ISO-8859-1');
+            $categories = $odf->setSegment('categories');
+            foreach ($categories as $child) {
+                $child->getName();
+            }
+            $categories->setVars('TitreCategorie', 'Category');
+            $categories->articles->titreArticle('Article');
+            $categories->articles->date(null);
+            $categories->articles->merge();
+            $categories->commentaires->texteCommentaire('Comment');
+            $categories->commentaires->merge();
+            $categories->merge();
+            $odf->mergeSegment($categories);
+            $output = $this->save($odf);
+
+            $odf = new Odf($this->fixture('segment-images.odt'), ['ZIP_PROXY' => $zipProxy]);
+            $rows = $odf->setSegment('rows');
+            $rows->setVars('name', 'Name');
+            $rows->setImage('pic', $this->fixture('images/red.png'));
+            $rows->merge();
+            $odf->mergeSegment($rows);
+            $this->save($odf);
+        } finally {
+            error_reporting($previous);
+            restore_error_handler();
+        }
+
+        self::assertSame([], $errors);
+        self::assertStringContainsString('Article', $this->readFromOdt($output, 'content.xml'));
+    }
+
+    /**
+     * cybermonde/odtphp#23: PclZip must not write in the working directory.
+     */
+    public function testPclZipDoesNotWriteInTheWorkingDirectory(): void
+    {
+        self::assertSame(rtrim(sys_get_temp_dir(), '/\\') . '/', PCLZIP_TEMPORARY_DIR);
+
+        $directory = sys_get_temp_dir() . '/odtphp_cwd_' . uniqid();
+        mkdir($directory);
+        $cwd = (string) getcwd();
+        chdir($directory);
+        chmod($directory, 0555);
+        try {
+            $odf = new Odf($this->fixture('segment-images.odt'), ['ZIP_PROXY' => PclZipProxy::class]);
+            $rows = $odf->setSegment('rows');
+            $rows->setVars('name', 'Name');
+            $rows->setImage('pic', $this->fixture('images/red.png'));
+            $rows->merge();
+            $odf->mergeSegment($rows);
+            $output = $this->save($odf);
+        } finally {
+            chdir($cwd);
+            chmod($directory, 0755);
+            $left = array_values(array_diff((array) scandir($directory), ['.', '..']));
+            foreach ($left as $file) {
+                @unlink($directory . '/' . $file);
+            }
+            @rmdir($directory);
+        }
+
+        self::assertSame([], $left);
+        self::assertStringContainsString('Pictures/red.png', $this->readFromOdt($output, 'META-INF/manifest.xml'));
+    }
+
     protected function tearDown(): void
     {
         foreach ($this->outputs as $output) {
