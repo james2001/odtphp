@@ -25,7 +25,7 @@ use Odtphp\Zip\PhpZipProxy;
 class Odf
 {
     protected $config = array(
-        'ZIP_PROXY' => \Odtphp\Zip\PhpZipProxy::class,
+        'ZIP_PROXY' => 'Odtphp\Zip\PhpZipProxy',
         'DELIMITER_LEFT' => '{',
         'DELIMITER_RIGHT' => '}',
         'PATH_TO_TMP' => null
@@ -68,7 +68,9 @@ class Odf
         }
         $this->config['PATH_TO_TMP'] .= '/';
 
-        if (!is_subclass_of($this->config['ZIP_PROXY'], Zip\ZipInterface::class)) {
+        if (!is_string($this->config['ZIP_PROXY'])
+            || !class_exists($this->config['ZIP_PROXY'])
+            || !in_array('Odtphp\Zip\ZipInterface', class_implements($this->config['ZIP_PROXY']), true)) {
           throw new OdfException($this->config['ZIP_PROXY'] . ' class must be ZipInterface instance - check your config');
         }
         $zipHandler = $this->config['ZIP_PROXY'];
@@ -116,7 +118,7 @@ class Odf
      */
     public function __destruct()
     {
-        if (file_exists($this->tmpfile)) {
+        if ($this->tmpfile && file_exists($this->tmpfile)) {
             unlink($this->tmpfile);
         }
     }
@@ -140,8 +142,9 @@ class Odf
         if (strpos($this->contentXml, $tag) === false && strpos($this->stylesXml, $tag) === false) {
             throw new OdfException("var $key not found in the document");
         }
+        // Convert to UTF-8 first: htmlspecialchars() expects UTF-8 since PHP 5.4.
+        $value = ($charset == 'ISO-8859') ? Encoding::latin1ToUtf8($value) : $value;
         $value = $encode ? $this->recursiveHtmlspecialchars($value) : $value;
-        $value = ($charset == 'ISO-8859') ? utf8_encode($value) : $value;
         $this->vars[$tag] = str_replace("\n", "<text:line-break/>", $value);
         return $this;
     }
@@ -188,7 +191,7 @@ class Odf
     public function variableExists($key)
     {
       $tag = $this->config['DELIMITER_LEFT'] . $key . $this->config['DELIMITER_RIGHT'];
-      return strpos($this->contentXml, $tag) === true || strpos($this->stylesXml, $tag) === true;
+      return strpos($this->contentXml, $tag) !== false || strpos($this->stylesXml, $tag) !== false;
     }
 
     /**
@@ -331,7 +334,7 @@ IMG;
      */
     public function segmentExists($segment) {
       $reg = "#\[!--\sBEGIN\s$segment\s--](.*?)\[!--\sEND\s$segment\s--]#smU";
-      return preg_match($reg, html_entity_decode($this->contentXml), $m) != 0;
+      return preg_match($reg, Encoding::decode($this->contentXml), $m) != 0;
     }
 
     /**
@@ -347,7 +350,7 @@ IMG;
             return $this->segments[$segment];
         }
         $reg = "#\[!--\sBEGIN\s$segment\s--\](.*?)\[!--\sEND\s$segment\s--\]#smU";
-        if (preg_match($reg, html_entity_decode($this->contentXml), $m) == 0) {
+        if (preg_match($reg, Encoding::decode($this->contentXml), $m) == 0) {
             throw new OdfException("'$segment' segment not found in the document");
         }
         $this->segments[$segment] = new Segment($segment, $m[1], $this);
@@ -485,7 +488,7 @@ IMG;
         if (is_array($value)) {
             return array_map(array($this, 'recursiveHtmlspecialchars'), $value);
         } else {
-            return htmlspecialchars($value);
+            return Encoding::escape($value);
         }
     }
 }

@@ -20,6 +20,7 @@ class SegmentIterator implements \RecursiveIterator
 {
     private $ref;
     private $key;
+    private $keys;
 
     public function __construct(array $ref)
     {
@@ -28,36 +29,43 @@ class SegmentIterator implements \RecursiveIterator
         $this->keys = array_keys($this->ref);
     }
 
+    #[\ReturnTypeWillChange]
     public function hasChildren()
     {
         return $this->valid() && $this->current() instanceof Segment;
     }
 
+    #[\ReturnTypeWillChange]
     public function current()
     {
         return $this->ref[$this->keys[$this->key]];
     }
 
+    #[\ReturnTypeWillChange]
     public function getChildren()
     {
         return new self($this->current()->children);
     }
 
+    #[\ReturnTypeWillChange]
     public function key()
     {
         return $this->key;
     }
 
+    #[\ReturnTypeWillChange]
     public function valid()
     {
         return array_key_exists($this->key, $this->keys);
     }
 
+    #[\ReturnTypeWillChange]
     public function rewind()
     {
         $this->key = 0;
     }
 
+    #[\ReturnTypeWillChange]
     public function next()
     {
         $this->key ++;

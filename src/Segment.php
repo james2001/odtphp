@@ -74,6 +74,7 @@ class Segment implements \IteratorAggregate, \Countable
      *
      * @return int
      */
+    #[\ReturnTypeWillChange]
     public function count()
     {
         return count($this->children);
@@ -82,8 +83,9 @@ class Segment implements \IteratorAggregate, \Countable
     /**
      * IteratorAggregate interface
      *
-     * @return Iterator
+     * @return \RecursiveIteratorIterator
      */
+    #[\ReturnTypeWillChange]
     public function getIterator()
     {
         return new \RecursiveIteratorIterator(new SegmentIterator($this->children), 1);
@@ -157,8 +159,9 @@ class Segment implements \IteratorAggregate, \Countable
         if (strpos($this->xml, $this->odf->getConfig('DELIMITER_LEFT') . $key . $this->odf->getConfig('DELIMITER_RIGHT')) === false) {
             throw new SegmentException("var $key not found in {$this->getName()}");
         }
-        $value = $encode ? htmlspecialchars($value) : $value;
-        $value = ($charset == 'ISO-8859') ? utf8_encode($value) : $value;
+        // Convert to UTF-8 first: htmlspecialchars() expects UTF-8 since PHP 5.4.
+        $value = ($charset == 'ISO-8859') ? Encoding::latin1ToUtf8($value) : $value;
+        $value = $encode ? Encoding::escape($value) : $value;
         $this->vars[$this->odf->getConfig('DELIMITER_LEFT') . $key . $this->odf->getConfig('DELIMITER_RIGHT')] = str_replace("\n", "<text:line-break/>", $value);
         return $this;
     }
