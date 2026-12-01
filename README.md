@@ -61,6 +61,12 @@ $odf->saveToDisk('/path/to/result.odt');
 // or send it to the browser: $odf->exportAsAttachedFile('result.odt');
 ```
 
+LibreOffice sometimes stores a tag in several pieces (`{na<text:span …>me</text:span>}`), for instance
+after a spell check or when part of it was retyped. odtphp repairs these tags when it opens the template.
+
+Images must be local files (`setImage($key, $path, $page = -1, $width = null, $height = null, $offsetX = null, $offsetY = null)`,
+sizes in centimeters). Give only the width or only the height to keep the aspect ratio.
+
 **Charset:** for backward compatibility, the 1.x branch expects **ISO-8859-1** strings by default.
 Pass `'UTF-8'` as the fourth argument of `setVars()` for UTF-8 strings (2.x uses UTF-8 by default).
 

@@ -230,6 +230,174 @@ class OdfTest extends TestCase
     }
 
     /**
+     * cybermonde/odtphp#29: LibreOffice splits the tags with formatting markup.
+     */
+    public function testTagsSplitByLibreOfficeAreRepaired()
+    {
+        $odf = new Odf($this->fixture('split-tags.odt'));
+        $this->assertTrue($odf->variableExists('name'));
+        $this->assertTrue($odf->segmentExists('items'));
+
+        $odf->setVars('name', 'World', true, 'UTF-8');
+        $items = $odf->setSegment('items');
+        foreach (array('first', 'second') as $item) {
+            $items->setVars('item', $item, true, 'UTF-8');
+            $items->merge();
+        }
+        $odf->mergeSegment($items);
+        $content = $this->readFromOdt($this->save($odf), 'content.xml');
+
+        $this->assertContainsText('Hello World<text:span text:style-name="T1"></text:span>!', $content);
+        $this->assertContainsText('- first', $content);
+        $this->assertContainsText('- second', $content);
+        $this->assertNotContainsText('[!--', $content);
+        $this->assertWellFormed($content);
+    }
+
+    /**
+     * cybermonde/odtphp#33
+     */
+    public function testIteratorWalksThroughTheChildSegments()
+    {
+        $odf = new Odf($this->fixture('iterator.odt'));
+        $names = array();
+        foreach ($odf->setSegment('index')->getIterator() as $segment) {
+            $names[] = $segment->getName();
+        }
+
+        $this->assertSame(array('c1', 'c2'), $names);
+    }
+
+    /**
+     * cybermonde/odtphp#32
+     */
+    public function testInvalidImagesAreExplained()
+    {
+        $odf = new Odf($this->fixture('images.odt'));
+        try {
+            $odf->setImage('logo', '/nonexistent/photo.jpg');
+            $this->fail('An OdfException should have been thrown.');
+        } catch (OdfException $e) {
+            $this->assertContainsText("'/nonexistent/photo.jpg': the file does not exist", $e->getMessage());
+        }
+        try {
+            $odf->setImage('logo', $this->fixture('variables.odt'));
+            $this->fail('An OdfException should have been thrown.');
+        } catch (OdfException $e) {
+            $this->assertContainsText('unsupported image format', $e->getMessage());
+        }
+    }
+
+    /**
+     * cybermonde/odtphp#14 and #16: the images must be declared in the manifest, once,
+     * whatever its layout (this one is on a single line, with another attribute order).
+     *
+     * @dataProvider zipProxyProvider
+     */
+    public function testImagesAreDeclaredOnceInTheManifest($zipProxy)
+    {
+        $odf = new Odf($this->fixture('images.odt'), array('ZIP_PROXY' => $zipProxy));
+        $odf->setImage('logo', $this->fixture('images/red.png'));
+        $odf->setImage('other', $this->fixture('images/other/red.png'));
+        // Saving twice must not declare the images twice.
+        $this->save($odf);
+        $output = $this->save($odf);
+
+        $manifest = $this->readFromOdt($output, 'META-INF/manifest.xml');
+        $this->assertWellFormed($manifest);
+        $this->assertSame(1, substr_count($manifest, 'manifest:full-path="Pictures/red.png" manifest:media-type="image/png"'));
+        $this->assertSame(1, substr_count($manifest, 'manifest:full-path="Pictures/red-2.png" manifest:media-type="image/png"'));
+        // Two images with the same name don't overwrite each other.
+        $this->assertSame(file_get_contents($this->fixture('images/red.png')), $this->readFromOdt($output, 'Pictures/red.png'));
+        $this->assertSame(file_get_contents($this->fixture('images/other/red.png')), $this->readFromOdt($output, 'Pictures/red-2.png'));
+    }
+
+    /**
+     * cybermonde/odtphp#9: images in a repeated segment.
+     *
+     * @dataProvider zipProxyProvider
+     */
+    public function testImagesInARepeatedSegment($zipProxy)
+    {
+        $odf = new Odf($this->fixture('segment-images.odt'), array('ZIP_PROXY' => $zipProxy));
+        $rows = $odf->setSegment('rows');
+        foreach (array('one', 'two', 'three') as $name) {
+            $rows->setVars('name', $name, true, 'UTF-8');
+            $rows->setImage('pic', $this->fixture('images/red.png'));
+            $rows->merge();
+        }
+        $odf->mergeSegment($rows);
+        $output = $this->save($odf);
+
+        $content = $this->readFromOdt($output, 'content.xml');
+        $this->assertWellFormed($content);
+        $this->assertSame(3, substr_count($content, 'text:anchor-type="as-char"'));
+        $this->assertSame(3, substr_count($content, 'xlink:href="Pictures/red.png"'));
+        $manifest = $this->readFromOdt($output, 'META-INF/manifest.xml');
+        $this->assertSame(1, substr_count($manifest, 'Pictures/red.png'));
+    }
+
+    public function testImageFrameAttributes()
+    {
+        $odf = new Odf($this->fixture('images.odt'));
+        $odf->setImage('logo', $this->fixture('images/red.png'), 2);
+        $odf->setImage('other', $this->fixture('php.gif'), -1, 4);
+        $content = $this->readFromOdt($this->save($odf), 'content.xml');
+
+        $this->assertContainsText('text:anchor-type="page" text:anchor-page-number="2" svg:x="0cm" svg:y="0cm"', $content);
+        // The height follows the width when only the width is given.
+        $size = getimagesize($this->fixture('php.gif'));
+        $height = rtrim(rtrim(number_format(4 * $size[1] / $size[0], 4, '.', ''), '0'), '.');
+        $this->assertContainsText('svg:width="4cm" svg:height="' . $height . 'cm"', $content);
+    }
+
+    public function testImagePathWithoutDirectory()
+    {
+        $odf = new Odf($this->fixture('images.odt'));
+        $cwd = getcwd();
+        chdir($this->fixture('images'));
+        try {
+            $odf->setImage('logo', 'red.png');
+        } catch (\Exception $e) {
+            chdir($cwd);
+            throw $e;
+        }
+        chdir($cwd);
+        $output = $this->save($odf);
+
+        $this->assertContainsText('xlink:href="Pictures/red.png"', $this->readFromOdt($output, 'content.xml'));
+        $this->assertSame(file_get_contents($this->fixture('images/red.png')), $this->readFromOdt($output, 'Pictures/red.png'));
+    }
+
+    /**
+     * The static text of a segment stays escaped, and the values are not read as
+     * back references.
+     */
+    public function testSegmentWithEntitiesAndDollarSigns()
+    {
+        $odf = new Odf($this->fixture('segment-entities.odt'));
+        $rows = $odf->setSegment('rows');
+        foreach (array('$10', 'C:\\1\\0') as $price) {
+            $rows->setVars('price', $price, true, 'UTF-8');
+            $rows->merge();
+        }
+        $odf->mergeSegment($rows);
+        $content = $this->readFromOdt($this->save($odf), 'content.xml');
+
+        $this->assertWellFormed($content);
+        $this->assertContainsText('Q&amp;A &lt;b&gt; $10', $content);
+        $this->assertContainsText('Q&amp;A &lt;b&gt; C:\\1\\0', $content);
+    }
+
+    public function testTemplateWithoutMetaXml()
+    {
+        $odf = new Odf($this->fixture('without-meta.odt'));
+        $odf->setVars('title', 'No meta', true, 'UTF-8');
+
+        $this->assertContainsText('No meta', $this->readFromOdt($this->save($odf), 'content.xml'));
+    }
+
+    /**
      * Not tearDown(): its signature differs between PHPUnit 4 and PHPUnit 8+.
      *
      * @after
@@ -266,6 +434,16 @@ class OdfTest extends TestCase
         $this->assertTrue(is_array($extraction) && 1 === count($extraction), sprintf('"%s" should exist in the document.', $name));
 
         return $extraction[0]['content'];
+    }
+
+    private function assertWellFormed($xml)
+    {
+        $previous = libxml_use_internal_errors(true);
+        $document = new \DOMDocument();
+        $loaded = $document->loadXML($xml);
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+        $this->assertTrue($loaded, 'The XML should be well-formed.');
     }
 
     private function assertContainsText($needle, $haystack)

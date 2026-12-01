@@ -14,7 +14,9 @@
 
 // Make sure you have Zip extension or PclZip library loaded
 // First : include the librairy
-require_once('../library/Odf.php');
+use Odtphp\Odf;
+
+require_once '../vendor/autoload.php';
 
 $odf = new Odf("tutoriel6.odt");
 

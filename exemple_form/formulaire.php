@@ -9,7 +9,9 @@
 // Source : https://github.com/cybermonde/odtphp
 
 // inclure la librairie
-require_once('../library/Odf.php');
+use Odtphp\Odf;
+
+require_once '../vendor/autoload.php';
 // modèle de base
 $odf = new Odf("formulaire_template.odt");
 // si rien n'a été posté on propose le formulaire
@@ -51,13 +53,12 @@ if (!$_POST) {
 // sinon on envoie le fichier généré
 } else {
 // date du jour
-$odf->setVars('cyb_date', date("d/m/Y"));
-// données du formulaire
-$odf->setVars('cyb_invite', $_POST["invite"]);
-// gestion des accents via cet artifice html_entity_decode(htmlentities(...
-$odf->setVars('cyb_prenom', html_entity_decode(htmlentities($_POST["prenom"],ENT_NOQUOTES, "utf-8")));
-$odf->setVars('cyb_nom', html_entity_decode(htmlentities($_POST["nom"],ENT_NOQUOTES, "utf-8")));
-$odf->setVars('cyb_total', $_POST["total"]);
+$odf->setVars('cyb_date', date("d/m/Y"), true, 'UTF-8');
+// données du formulaire (la page est en UTF-8)
+$odf->setVars('cyb_invite', $_POST["invite"], true, 'UTF-8');
+$odf->setVars('cyb_prenom', $_POST["prenom"], true, 'UTF-8');
+$odf->setVars('cyb_nom', $_POST["nom"], true, 'UTF-8');
+$odf->setVars('cyb_total', $_POST["total"], true, 'UTF-8');
 // création du fichier
 $odf->exportAsAttachedFile();
 }

@@ -35,7 +35,8 @@ class Odf
     protected $manifestXml;     // To store content of manifest.xml file
     protected $stylesXml;       // To store content of styles.xml file
     protected $tmpfile;
-    protected $images = array();
+    protected $images = array();       // path of each image => its name in Pictures/
+    protected $imageTypes = array();   // name in Pictures/ => media type
     protected $vars = array();
     protected $manif_vars = array(); // array to store image names
     protected $segments = array();
@@ -87,8 +88,12 @@ class Odf
         if (($this->manifestXml = $this->file->getFromName('META-INF/manifest.xml')) === false) {
             throw new OdfException("Something is wrong with META-INF/manifest.xml in source file '$filename'");
         }
-        
+
         $this->file->close();
+
+        // Repair the tags split by the formatting of the office suite.
+        $this->contentXml = TemplateCleaner::clean($this->contentXml, $this->config['DELIMITER_LEFT'], $this->config['DELIMITER_RIGHT']);
+        $this->stylesXml = TemplateCleaner::clean($this->stylesXml, $this->config['DELIMITER_LEFT'], $this->config['DELIMITER_RIGHT']);
         
         if (!function_exists("getmypid")) {
           $pseudo_pid = mt_rand(1, 99999);
@@ -209,26 +214,118 @@ class Odf
      */
     public function setImage($key, $value, $page = -1, $width = null, $height = null, $offsetX = null, $offsetY = null)
     {
-        $filename = strtok(strrchr($value, '/'), '/.');
-        $file = substr(strrchr($value, '/'), 1);
-        $size = @getimagesize($value);
-        if ($size === false) {
-            throw new OdfException("Invalid image");
+        if (!$this->variableExists($key)) {
+            throw new OdfException("var $key not found in the document");
         }
-        if (!$width && !$height) {
-            list ($width, $height) = $size;
-            $width *= Odf::PIXEL_TO_CM;
-            $height *= Odf::PIXEL_TO_CM;
-        }
-        $anchor = $page == -1 ? 'text:anchor-type="as-char"' : "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}cm\" svg:y=\"{$offsetY}cm\"";
-        $xml = <<<IMG
-<draw:frame draw:style-name="fr1" draw:name="$filename" {$anchor} svg:width="{$width}cm" svg:height="{$height}cm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
-IMG;
-        
-        $this->images[$value] = $file;
-        $this->manif_vars[] = $file;    //save image name as array element
-        $this->setVars($key, $xml, false);
+        $xml = $this->imageFrame($value, $page, $width, $height, $offsetX, $offsetY);
+        $this->manif_vars[] = $this->imageName($value);
+        $this->setVars($key, $xml, false, 'UTF-8');
         return $this;
+    }
+
+    /**
+     * Name in Pictures/ of an image added with imageFrame().
+     *
+     * @internal
+     *
+     * @param string $path
+     * @return string|null
+     */
+    public function imageName($path)
+    {
+        $realpath = realpath($path);
+
+        return isset($this->images[$realpath]) ? $this->images[$realpath] : null;
+    }
+
+    /**
+     * Adds an image to the document and returns the frame that displays it.
+     *
+     * @internal used by setImage() and Segment::setImage()
+     *
+     * @param string $path path to a local image file
+     * @param integer|null $page anchor to page number (-1 or null: as a character)
+     * @param float|null $width width in cm (computed from the height, or from the image, if empty)
+     * @param float|null $height height in cm (computed from the width, or from the image, if empty)
+     * @param float|null $offsetX horizontal offset in cm (page anchor only)
+     * @param float|null $offsetY vertical offset in cm (page anchor only)
+     * @throws OdfException
+     * @return string
+     */
+    public function imageFrame($path, $page = -1, $width = null, $height = null, $offsetX = null, $offsetY = null)
+    {
+        $path = (string) $path;
+        if ($path === '' || !is_file($path) || !is_readable($path)) {
+            throw new OdfException("Invalid image '$path': the file does not exist or is not readable");
+        }
+        $size = @getimagesize($path);
+        if ($size === false || empty($size[0]) || empty($size[1])) {
+            throw new OdfException("Invalid image '$path': unsupported image format");
+        }
+        $realpath = realpath($path);
+        if (!isset($this->images[$realpath])) {
+            $name = $this->uniqueImageName(basename($path));
+            $this->images[$realpath] = $name;
+            $this->imageTypes[$name] = $size['mime'];
+        }
+        $name = $this->images[$realpath];
+
+        if (!$width && !$height) {
+            $width = $size[0] * self::PIXEL_TO_CM;
+            $height = $size[1] * self::PIXEL_TO_CM;
+        } elseif (!$height) {
+            $height = $width * $size[1] / $size[0];
+        } elseif (!$width) {
+            $width = $height * $size[0] / $size[1];
+        }
+        if ($page === null || $page == -1) {
+            $anchor = 'text:anchor-type="as-char"';
+        } else {
+            $anchor = 'text:anchor-type="page" text:anchor-page-number="' . (int) $page . '"'
+                . ' svg:x="' . self::length($offsetX) . 'cm" svg:y="' . self::length($offsetY) . 'cm"';
+        }
+        $frameName = pathinfo($name, PATHINFO_FILENAME);
+
+        return '<draw:frame draw:style-name="fr1" draw:name="' . $frameName . '" ' . $anchor
+            . ' svg:width="' . self::length($width) . 'cm" svg:height="' . self::length($height) . 'cm" draw:z-index="3">'
+            . '<draw:image xlink:href="Pictures/' . $name . '" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>'
+            . '</draw:frame>';
+    }
+
+    /**
+     * Name of a new image in Pictures/: safe characters only, and never the name of
+     * another image of the document or of the template.
+     *
+     * @param string $basename
+     * @return string
+     */
+    private function uniqueImageName($basename)
+    {
+        $basename = preg_replace('/[^A-Za-z0-9._-]/', '_', $basename);
+        $extension = pathinfo($basename, PATHINFO_EXTENSION);
+        $filename = pathinfo($basename, PATHINFO_FILENAME);
+        if ($filename === '') {
+            $filename = 'image';
+        }
+        $suffix = $extension === '' ? '' : '.' . $extension;
+        $name = $filename . $suffix;
+        for ($i = 2; in_array($name, $this->images, true)
+            || false !== strpos($this->manifestXml, 'full-path="Pictures/' . $name . '"'); ++$i) {
+            $name = $filename . '-' . $i . $suffix;
+        }
+
+        return $name;
+    }
+
+    /**
+     * Formats a length without depending on the locale (PHP < 8 uses it to print floats).
+     *
+     * @param float|null $value
+     * @return string
+     */
+    private static function length($value)
+    {
+        return rtrim(rtrim(number_format((float) $value, 4, '.', ''), '0'), '.');
     }
 
     /**
@@ -283,10 +380,13 @@ IMG;
         if (! array_key_exists($segment->getName(), $this->segments)) {
             throw new OdfException($segment->getName() . 'cannot be parsed, has it been set yet ?');
         }
-        $string = $segment->getName();
-        // $reg = '@<text:p[^>]*>\[!--\sBEGIN\s' . $string . '\s--\](.*)\[!--.+END\s' . $string . '\s--\]<\/text:p>@smU';
+        $string = preg_quote($segment->getName(), '@');
         $reg = '@\[!--\sBEGIN\s' . $string . '\s--\](.*)\[!--.+END\s' . $string . '\s--\]@smU';
-        $this->contentXml = preg_replace($reg, $segment->getXmlParsed(), $this->contentXml);
+        // A callback, so that "$1" or "\1" in the values are not read as back references.
+        $parsed = $segment->getXmlParsed();
+        $this->contentXml = preg_replace_callback($reg, function () use ($parsed) {
+            return $parsed;
+        }, $this->contentXml);
         foreach ($segment->manif_vars as $val) {
             $this->manif_vars[] = $val;   //copy all segment image names into current array
         }
@@ -333,8 +433,9 @@ IMG;
      *   TRUE when segment exist, else FALSE.
      */
     public function segmentExists($segment) {
+      $segment = preg_quote($segment, '#');
       $reg = "#\[!--\sBEGIN\s$segment\s--](.*?)\[!--\sEND\s$segment\s--]#smU";
-      return preg_match($reg, Encoding::decode($this->contentXml), $m) != 0;
+      return preg_match($reg, $this->contentXml, $m) != 0;
     }
 
     /**
@@ -349,8 +450,10 @@ IMG;
         if (array_key_exists($segment, $this->segments)) {
             return $this->segments[$segment];
         }
-        $reg = "#\[!--\sBEGIN\s$segment\s--\](.*?)\[!--\sEND\s$segment\s--\]#smU";
-        if (preg_match($reg, Encoding::decode($this->contentXml), $m) == 0) {
+        $quoted = preg_quote($segment, '#');
+        $reg = "#\[!--\sBEGIN\s$quoted\s--\](.*?)\[!--\sEND\s$quoted\s--\]#smU";
+        // The XML is not decoded: "&amp;" or "&lt;" in the segment must stay escaped.
+        if (preg_match($reg, $this->contentXml, $m) == 0) {
             throw new OdfException("'$segment' segment not found in the document");
         }
         $this->segments[$segment] = new Segment($segment, $m[1], $this);
@@ -390,32 +493,45 @@ IMG;
         if (!$this->file->addFromString('content.xml', $this->contentXml) || !$this->file->addFromString('styles.xml', $this->stylesXml)) {
             throw new OdfException('Error during file export addFromString');
         }
-        $lastpos=strrpos($this->manifestXml, "\n", -15); //find second last newline in the manifest.xml file
-        $manifdata = "";
-
-        // Enter all images description in $manifdata variable.
-        foreach ($this->manif_vars as $val) {
-            $ext = substr(strrchr($val, '.'), 1);
-            $manifdata = $manifdata.'<manifest:file-entry manifest:media-type="image/'.$ext.'" manifest:full-path="Pictures/'.$val.'"/>'."\n";
-        }
-
-        // Place content of $manifdata variable in manifest.xml file at appropriate place.
-        $replace = '<manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>';
-        if ((strlen($manifdata) > 0) && (strpos($this->manifestXml, $replace) !== FALSE)) {
-          $this->manifestXml = str_replace($replace,
-            $replace . "\n" . $manifdata, $this->manifestXml);
-        }
-        else {
-          $this->manifestXml = substr_replace($this->manifestXml, "\n".$manifdata, $lastpos+1, 0);
-        }
-
-        if (! $this->file->addFromString('META-INF/manifest.xml', $this->manifestXml)) {
+        if (! $this->file->addFromString('META-INF/manifest.xml', $this->buildManifest())) {
             throw new OdfException('Error during manifest file export');
         }
         foreach ($this->images as $imageKey => $imageValue) {
             $this->file->addFile($imageKey, 'Pictures/' . $imageValue);
         }
         $this->file->close(); // seems to bug on windows CLI sometimes
+    }
+
+    /**
+     * The manifest of the template, plus one entry per added image.
+     *
+     * Always built from the manifest of the template, so that saving twice doesn't
+     * declare the images twice. The entries are added before the closing tag, which
+     * works whatever the layout of the manifest (one line, other attribute order...).
+     *
+     * @throws OdfException
+     * @return string
+     */
+    private function buildManifest()
+    {
+        $entries = '';
+        foreach ($this->images as $name) {
+            if (false === strpos($this->manifestXml, 'full-path="Pictures/' . $name . '"')) {
+                $entries .= ' <manifest:file-entry manifest:full-path="Pictures/' . $name . '" manifest:media-type="' . $this->imageTypes[$name] . '"/>' . "\n";
+            }
+        }
+        if ($entries === '') {
+            return $this->manifestXml;
+        }
+        if (!preg_match('#</([A-Za-z_][\w.-]*:)?manifest>\s*$#', $this->manifestXml, $match, PREG_OFFSET_CAPTURE)) {
+            throw new OdfException('The closing tag of META-INF/manifest.xml was not found');
+        }
+        $prefix = isset($match[1]) && $match[1][1] >= 0 ? $match[1][0] : '';
+        if ($prefix !== 'manifest:') {
+            $entries = str_replace('manifest:', $prefix, $entries);
+        }
+
+        return substr($this->manifestXml, 0, $match[0][1]) . $entries . substr($this->manifestXml, $match[0][1]);
     }
 
     /**

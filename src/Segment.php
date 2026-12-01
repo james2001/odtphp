@@ -31,21 +31,19 @@ class Segment implements \IteratorAggregate, \Countable
     public $manif_vars = array();
     protected $images = array();
     protected $odf;
-    protected $file;
-    
+
     /**
      * Constructor
      *
      * @param string $name name of the segment to construct
      * @param string $xml XML tree of the segment
+     * @param Odf $odf document of the segment
      */
     public function __construct($name, $xml, $odf)
     {
         $this->name = (string) $name;
         $this->xml = (string) $xml;
         $this->odf = $odf;
-        $zipHandler = $this->odf->getConfig('ZIP_PROXY');
-        $this->file = new $zipHandler();
         $this->_analyseChildren($this->xml);
     }
 
@@ -112,17 +110,21 @@ class Segment implements \IteratorAggregate, \Countable
                 $child->manif_vars = array();
             }
         }
-        $reg = "/\[!--\sBEGIN\s$this->name\s--\](.*)\[!--\sEND\s$this->name\s--\]/smU";
+        $name = preg_quote($this->name, '/');
+        $reg = "/\[!--\sBEGIN\s$name\s--\](.*)\[!--\sEND\s$name\s--\]/smU";
         $this->xmlParsed = preg_replace($reg, '$1', $this->xmlParsed);
-        $this->file->open($this->odf->getTmpfile());
-        foreach ($this->images as $imageKey => $imageValue) {
-            if ($this->file->getFromName('Pictures/' . $imageValue) === false) {
-                $this->file->addFile($imageKey, 'Pictures/' . $imageValue);
-            }
-        }
-
-        $this->file->close();
+        // The images are added to the document when it is saved.
         return $this->xmlParsed;
+    }
+
+    /**
+     * Child segments, by name
+     *
+     * @return Segment[]
+     */
+    public function getChildren()
+    {
+        return $this->children;
     }
 
     /**
@@ -171,34 +173,24 @@ class Segment implements \IteratorAggregate, \Countable
      *
      * @param string $key name of the variable within the template
      * @param string $value path to the picture
-     * @param string $page anchor to page number (or -1 if anchor-type is aschar)
-     * @param string $width width of picture (keep original if null)
-     * @param string $height height of picture (keep original if null)
-     * @param string $offsetX offset by horizontal (not used if $page = -1)
-     * @param string $offsetY offset by vertical (not used if $page = -1)
+     * @param integer|null $page anchor to page number (-1 or null: as a character)
+     * @param float|null $width width in cm (keep original if null)
+     * @param float|null $height height in cm (keep original if null)
+     * @param float|null $offsetX offset by horizontal (not used if $page = -1)
+     * @param float|null $offsetY offset by vertical (not used if $page = -1)
      * @throws OdfException
      * @return Segment
      */
-    public function setImage($key, $value, $page = null, $width = null, $height = null, $offsetX = null, $offsetY = null)
+    public function setImage($key, $value, $page = -1, $width = null, $height = null, $offsetX = null, $offsetY = null)
     {
-        $filename = strtok(strrchr($value, '/'), '/.');
-        $file = substr(strrchr($value, '/'), 1);
-        $size = @getimagesize($value);
-        if ($size === false) {
-            throw new OdfException("Invalid image");
+        if (strpos($this->xml, $this->odf->getConfig('DELIMITER_LEFT') . $key . $this->odf->getConfig('DELIMITER_RIGHT')) === false) {
+            throw new SegmentException("var $key not found in {$this->getName()}");
         }
-        if (!$width && !$height) {
-            list ($width, $height) = $size;
-            $width *= Odf::PIXEL_TO_CM;
-            $height *= Odf::PIXEL_TO_CM;
-        }
-        $anchor = $page == -1 ? 'text:anchor-type="aschar"' : "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}cm\" svg:y=\"{$offsetY}cm\"";
-        $xml = <<<IMG
-<draw:frame draw:style-name="fr1" draw:name="$filename" {$anchor} svg:width="{$width}cm" svg:height="{$height}cm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
-IMG;
+        $xml = $this->odf->imageFrame($value, $page, $width, $height, $offsetX, $offsetY);
+        $file = $this->odf->imageName($value);
         $this->images[$value] = $file;
         $this->manif_vars[] = $file;    //save image name as array element
-        $this->setVars($key, $xml, false);
+        $this->setVars($key, $xml, false, 'UTF-8');
         return $this;
     }
 

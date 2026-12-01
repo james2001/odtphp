@@ -44,7 +44,7 @@ class SegmentIterator implements \RecursiveIterator
     #[\ReturnTypeWillChange]
     public function getChildren()
     {
-        return new self($this->current()->children);
+        return new self($this->current()->getChildren());
     }
 
     #[\ReturnTypeWillChange]
