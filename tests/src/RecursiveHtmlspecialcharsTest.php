@@ -23,7 +23,6 @@ class RecursiveHtmlspecialcharsTest extends OdtTestCase {
         // Use reflection to access the protected method
         $reflection = new ReflectionClass($odf);
         $method = $reflection->getMethod('recursiveHtmlspecialchars');
-        $method->setAccessible(true);
 
         // Test with null value - should not throw an error and should return empty string
         $result = $method->invoke($odf, null);
@@ -40,17 +39,16 @@ class RecursiveHtmlspecialcharsTest extends OdtTestCase {
 
         $reflection = new ReflectionClass($odf);
         $method = $reflection->getMethod('recursiveHtmlspecialchars');
-        $method->setAccessible(true);
 
         // Test with various null-like values (avoid duplicate keys)
         $testCases = [
-            null => '',
-            '' => '',
-            '0' => '0', // string key only
-            true => '1',
+            [null, ''],
+            ['', ''],
+            ['0', '0'],
+            [true, '1'],
         ];
 
-        foreach ($testCases as $input => $expected) {
+        foreach ($testCases as [$input, $expected]) {
             $result = $method->invoke($odf, $input);
             $this->assertEquals($expected, $result, "Failed for input: " . var_export($input, true));
         }
@@ -71,7 +69,6 @@ class RecursiveHtmlspecialcharsTest extends OdtTestCase {
 
         $reflection = new ReflectionClass($odf);
         $method = $reflection->getMethod('recursiveHtmlspecialchars');
-        $method->setAccessible(true);
 
         // Test with array containing null values
         $input = ['test', null, 'value', null];
@@ -91,7 +88,6 @@ class RecursiveHtmlspecialcharsTest extends OdtTestCase {
 
         $reflection = new ReflectionClass($odf);
         $method = $reflection->getMethod('recursiveHtmlspecialchars');
-        $method->setAccessible(true);
 
         // Test with nested arrays containing null values
         $input = [
@@ -132,7 +128,6 @@ class RecursiveHtmlspecialcharsTest extends OdtTestCase {
 
         $reflection = new ReflectionClass($odf);
         $method = $reflection->getMethod('recursiveHtmlspecialchars');
-        $method->setAccessible(true);
 
         // Test with HTML special characters
         $input = '<script>alert("test")</script>';
@@ -222,7 +217,6 @@ class RecursiveHtmlspecialcharsTest extends OdtTestCase {
 
         $reflection = new ReflectionClass($odf);
         $method = $reflection->getMethod('recursiveHtmlspecialchars');
-        $method->setAccessible(true);
 
         // Test with null value using PclZip configuration
         $result = $method->invoke($odf, null);
@@ -239,7 +233,6 @@ class RecursiveHtmlspecialcharsTest extends OdtTestCase {
 
         $reflection = new ReflectionClass($odf);
         $method = $reflection->getMethod('recursiveHtmlspecialchars');
-        $method->setAccessible(true);
 
         // Test with mixed data types including null
         $input = [
@@ -276,7 +269,6 @@ class RecursiveHtmlspecialcharsTest extends OdtTestCase {
 
         $reflection = new ReflectionClass($odf);
         $method = $reflection->getMethod('recursiveHtmlspecialchars');
-        $method->setAccessible(true);
 
         // Create a deeply nested array
         $input = [
