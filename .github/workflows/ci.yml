@@ -28,5 +28,9 @@ jobs:
       - name: Install dependencies
         run: composer update --no-interaction --no-progress --prefer-dist
 
+      # For the test that checks that the lengths don't depend on the locale.
+      - name: Install a locale with a decimal comma
+        run: sudo locale-gen de_DE.UTF-8
+
       - name: Run tests
         run: vendor/bin/phpunit
