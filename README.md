@@ -2,6 +2,9 @@ odtphp
 ======
 
 [![CI](https://github.com/james2001/odtphp/actions/workflows/ci.yml/badge.svg?branch=2.x)](https://github.com/james2001/odtphp/actions/workflows/ci.yml)
+[![Latest Stable Version](https://img.shields.io/packagist/v/james2001/odtphp)](https://packagist.org/packages/james2001/odtphp)
+[![Total Downloads](https://img.shields.io/packagist/dt/james2001/odtphp)](https://packagist.org/packages/james2001/odtphp)
+[![License](https://img.shields.io/packagist/l/james2001/odtphp)](LICENSE)
 
 Fill OpenDocument Text (`.odt`) templates from PHP: replace `{variables}`, repeat
 `[!-- BEGIN segment --]…[!-- END segment --]` blocks (nested blocks too), insert images and set
@@ -21,6 +24,8 @@ Versions
 You are reading the documentation of the **2.x** branch.
 
 `composer require james2001/odtphp` installs the most recent version compatible with your PHP version.
+
+For Symfony applications, see [james2001/odtbundle](https://github.com/james2001/odtbundle).
 
 Installation
 ------------
