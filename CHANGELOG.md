@@ -1,6 +1,21 @@
 Changelog
 =========
 
+2.0.0
+-----
+
+Based on sboden/odtphp 3.2.1 (PHP 8 rewrite). See "Upgrading from 1.x" in the README.
+
+* Requires PHP 8.1 or later; tested up to PHP 8.6.
+* `setVars()` uses UTF-8 by default (was ISO-8859-1).
+* New methods from sboden/odtphp: `setImageMm()`, `setImagePixel()`, `setCustomProperty()`,
+  `customPropertyExists()`, `getAllConfig()`.
+* Fix values in another charset being corrupted by `setVars()`: they are converted to UTF-8 before
+  being escaped. The 1.x charset name `'ISO-8859'` is accepted as an alias of `'ISO-8859-1'`.
+* Fix `Segment::setVars()` with a `null` value (deprecated since PHP 8.1).
+* Fix `Odf::getConfig()` throwing a `TypeError` for an unknown key or a non-string value.
+* Replace `is_integer()` in PclZip (deprecated in PHP 8.6).
+
 1.0.0
 -----
 
