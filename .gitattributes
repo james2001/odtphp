@@ -1,0 +1,8 @@
+/.gitattributes export-ignore
+/.gitignore export-ignore
+/.github export-ignore
+/documentation export-ignore
+/examples export-ignore
+/exemple_form export-ignore
+/phpunit.xml.dist export-ignore
+/tests export-ignore
