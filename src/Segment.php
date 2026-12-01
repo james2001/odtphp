@@ -75,13 +75,6 @@ class Segment implements \IteratorAggregate, \Countable {
   protected $odf;
 
   /**
-   * Zip file handler.
-   *
-   * @var object
-   */
-  protected $file;
-
-  /**
    * Constructor.
    *
    * @param string $name
@@ -95,8 +88,6 @@ class Segment implements \IteratorAggregate, \Countable {
     $this->name = (string) $name;
     $this->xml = (string) $xml;
     $this->odf = $odf;
-    $zipHandler = $this->odf->getConfig('ZIP_PROXY');
-    $this->file = new $zipHandler();
     $this->analyseChildren($this->xml);
   }
 
@@ -164,16 +155,10 @@ class Segment implements \IteratorAggregate, \Countable {
         $child->manifestVars = [];
       }
     }
-    $reg = "/\[!--\sBEGIN\s$this->name\s--\](.*)\[!--\sEND\s$this->name\s--\]/smU";
+    $name = preg_quote($this->name, '/');
+    $reg = "/\[!--\sBEGIN\s$name\s--\](.*)\[!--\sEND\s$name\s--\]/smU";
     $this->xmlParsed = preg_replace($reg, '$1', $this->xmlParsed);
-    $this->file->open($this->odf->getTmpfile());
-    foreach ($this->images as $imageKey => $imageValue) {
-      if ($this->file->getFromName('Pictures/' . $imageValue) === FALSE) {
-        $this->file->addFile($imageKey, 'Pictures/' . $imageValue);
-      }
-    }
-
-    $this->file->close();
+    // The images are added to the document when it is saved.
     return $this->xmlParsed;
   }
 
@@ -255,21 +240,11 @@ class Segment implements \IteratorAggregate, \Countable {
    *   The current segment instance.
    */
   public function setImage($key, $value, $page = -1, $width = NULL, $height = NULL, $offsetX = NULL, $offsetY = NULL): self {
-    $filename = strtok(strrchr($value, '/'), '/.');
-    $file = substr(strrchr($value, '/'), 1);
-    $size = @getimagesize($value);
-    if ($size === FALSE) {
-      throw new OdfException("Invalid image");
+    if (strpos($this->xml, $this->odf->getConfig('DELIMITER_LEFT') . $key . $this->odf->getConfig('DELIMITER_RIGHT')) === FALSE) {
+      throw new SegmentException("var $key not found in {$this->getName()}");
     }
-    if (!$width && !$height) {
-      [$width, $height] = $size;
-      $width *= $this->odf->getPixelToCm();
-      $height *= $this->odf->getPixelToCm();
-    }
-    $anchor = $page == -1 ? 'text:anchor-type="as-char"' : "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}cm\" svg:y=\"{$offsetY}cm\"";
-    $xml = <<<IMG
-<draw:frame draw:style-name="fr1" draw:name="$filename" {$anchor} svg:width="{$width}cm" svg:height="{$height}cm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
-IMG;
+    $xml = $this->odf->imageFrame((string) $value, $page, $width, $height, $offsetX, $offsetY);
+    $file = (string) $this->odf->imageName((string) $value);
     $this->images[$value] = $file;
     $this->manifestVars[] = $file;
     $this->setVars($key, $xml, FALSE);

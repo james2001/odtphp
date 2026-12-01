@@ -72,6 +72,10 @@ Images can be sized in centimeters (`setImage()`), millimeters (`setImageMm()`) 
 (`setImagePixel()`): `setImage($key, $path, $page = -1, $width = null, $height = null, $offsetX = null, $offsetY = null)`.
 `$page = -1` anchors the image to the text; a page number anchors it to that page with the given offsets.
 
+LibreOffice sometimes stores a tag in several pieces (`{na<text:span …>me</text:span>}`), for instance
+after a spell check or when part of it was retyped. odtphp repairs these tags when it opens the template.
+Images must be local files; give only the width or only the height to keep the aspect ratio.
+
 Custom properties (`setCustomProperty()`) must already exist in the template (File > Properties >
 Custom Properties in LibreOffice). Microsoft Word does not refresh them when opening the file.
 

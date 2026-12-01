@@ -80,6 +80,13 @@ class Odf {
   protected array $images = [];
 
   /**
+   * Media type of each image, by name in Pictures/.
+   *
+   * @var array<string, string>
+   */
+  protected array $imageTypes = [];
+
+  /**
    * Template variables.
    *
    * @var array<string, mixed>
@@ -286,11 +293,15 @@ class Odf {
       throw new OdfException("Error during styles.xml extraction");
     }
 
-    // Extract meta.xml.
-    $this->metaXml = $this->file->getFromName('meta.xml');
-    if ($this->metaXml === FALSE) {
-      throw new OdfException("Error during meta.xml extraction");
-    }
+    // Extract meta.xml, which is optional (only needed by the custom properties).
+    $metaXml = $this->file->getFromName('meta.xml');
+    $this->metaXml = $metaXml === FALSE ? '' : $metaXml;
+
+    // Repair the tags split by the formatting of the office suite.
+    $left = (string) $this->config['DELIMITER_LEFT'];
+    $right = (string) $this->config['DELIMITER_RIGHT'];
+    $this->contentXml = TemplateCleaner::clean($this->contentXml, $left, $right);
+    $this->stylesXml = TemplateCleaner::clean($this->stylesXml, $left, $right);
   }
 
   /**
@@ -393,7 +404,8 @@ class Odf {
    *   TRUE if the variable exists in the document, FALSE otherwise.
    */
   public function variableExists($key): bool {
-    return strpos($this->contentXml, $this->config['DELIMITER_LEFT'] . $key . $this->config['DELIMITER_RIGHT']) !== FALSE;
+    $tag = $this->config['DELIMITER_LEFT'] . $key . $this->config['DELIMITER_RIGHT'];
+    return strpos($this->contentXml, $tag) !== FALSE || strpos($this->stylesXml, $tag) !== FALSE;
   }
 
   /**
@@ -421,26 +433,176 @@ class Odf {
    *   The current ODT object for method chaining.
    */
   public function setImage($key, $value, $page = -1, $width = NULL, $height = NULL, $offsetX = NULL, $offsetY = NULL): self {
-    $filename = strtok(strrchr($value, '/'), '/.');
-    $file = substr(strrchr($value, '/'), 1);
-    $size = @getimagesize($value);
-    if ($size === FALSE) {
-      throw new OdfException("Invalid image");
-    }
+    $this->assertVariableExists($key);
+    $xml = $this->imageFrame((string) $value, $page, $width, $height, $offsetX, $offsetY);
+    $this->manifestVars[] = $this->imageName((string) $value);
+    $this->setVars($key, $xml, FALSE);
+    return $this;
+  }
+
+  /**
+   * Adds an image to the document and returns the frame that displays it.
+   *
+   * @internal Used by setImage() and Segment::setImage().
+   *
+   * @param string $path
+   *   Path to a local image file.
+   * @param int|null $page
+   *   Page number to anchor the image to (-1 or NULL for as-char anchoring).
+   * @param float|int|null $width
+   *   Width in cm (computed from the height, or from the image, if empty).
+   * @param float|int|null $height
+   *   Height in cm (computed from the width, or from the image, if empty).
+   * @param float|int|null $offsetX
+   *   Horizontal offset in cm (page anchoring only).
+   * @param float|int|null $offsetY
+   *   Vertical offset in cm (page anchoring only).
+   *
+   * @throws \Odtphp\Exceptions\OdfException
+   *   When the file is not a readable image.
+   *
+   * @return string
+   *   The draw:frame element.
+   */
+  public function imageFrame(string $path, $page = -1, $width = NULL, $height = NULL, $offsetX = NULL, $offsetY = NULL): string {
+    [$file, $size] = $this->registerImage($path);
     if (!$width && !$height) {
       [$width, $height] = $size;
       $width *= $this->getPixelToCm();
       $height *= $this->getPixelToCm();
     }
-    $anchor = $page == -1 ? 'text:anchor-type="as-char"' : "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}cm\" svg:y=\"{$offsetY}cm\"";
-    $xml = <<<IMG
-<draw:frame draw:style-name="fr1" draw:name="$filename" {$anchor} svg:width="{$width}cm" svg:height="{$height}cm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
-IMG;
+    elseif (!$height) {
+      $height = $width * $size[1] / $size[0];
+    }
+    elseif (!$width) {
+      $width = $height * $size[0] / $size[1];
+    }
+    $offsetX ??= 0;
+    $offsetY ??= 0;
+    $anchor = $this->isInline($page) ? 'text:anchor-type="as-char"' : "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}cm\" svg:y=\"{$offsetY}cm\"";
+    return $this->frameXml($file, $anchor, "{$width}cm", "{$height}cm");
+  }
 
-    $this->images[$value] = $file;
-    $this->manifestVars[] = $file;
-    $this->setVars($key, $xml, FALSE);
-    return $this;
+  /**
+   * Name in Pictures/ of an image added with imageFrame().
+   *
+   * @internal
+   *
+   * @param string $path
+   *   Path of the image.
+   *
+   * @return string|null
+   *   The name, NULL if the image was not added.
+   */
+  public function imageName(string $path): ?string {
+    $realpath = realpath($path);
+    return $realpath !== FALSE && isset($this->images[$realpath]) ? $this->images[$realpath] : NULL;
+  }
+
+  /**
+   * Checks an image file and registers it in the document.
+   *
+   * @param string $path
+   *   Path to a local image file.
+   *
+   * @throws \Odtphp\Exceptions\OdfException
+   *   When the file is not a readable image.
+   *
+   * @return array{0: string, 1: array<int|string, mixed>}
+   *   The name of the image in Pictures/ and the result of getimagesize().
+   */
+  protected function registerImage(string $path): array {
+    if ($path === '' || !is_file($path) || !is_readable($path)) {
+      throw new OdfException("Invalid image '$path': the file does not exist or is not readable");
+    }
+    $size = @getimagesize($path);
+    if ($size === FALSE || empty($size[0]) || empty($size[1])) {
+      throw new OdfException("Invalid image '$path': unsupported image format");
+    }
+    $realpath = (string) realpath($path);
+    if (!isset($this->images[$realpath])) {
+      $name = $this->uniqueImageName(basename($path));
+      $this->images[$realpath] = $name;
+      $this->imageTypes[$name] = $size['mime'];
+    }
+    return [$this->images[$realpath], $size];
+  }
+
+  /**
+   * Name of a new image in Pictures/.
+   *
+   * Safe characters only, and never the name of another image of the document
+   * or of the template.
+   *
+   * @param string $basename
+   *   File name of the image.
+   *
+   * @return string
+   *   The name to use in Pictures/.
+   */
+  private function uniqueImageName(string $basename): string {
+    $basename = (string) preg_replace('/[^A-Za-z0-9._-]/', '_', $basename);
+    $extension = pathinfo($basename, PATHINFO_EXTENSION);
+    $filename = pathinfo($basename, PATHINFO_FILENAME);
+    if ($filename === '') {
+      $filename = 'image';
+    }
+    $suffix = $extension === '' ? '' : '.' . $extension;
+    $name = $filename . $suffix;
+    for ($i = 2; in_array($name, $this->images, TRUE) || str_contains($this->manifestXml, 'full-path="Pictures/' . $name . '"'); ++$i) {
+      $name = $filename . '-' . $i . $suffix;
+    }
+    return $name;
+  }
+
+  /**
+   * Whether an image is anchored as a character rather than to a page.
+   *
+   * @param mixed $page
+   *   The page argument of the setImage*() methods.
+   *
+   * @return bool
+   *   TRUE for -1 or NULL.
+   */
+  private function isInline($page): bool {
+    return $page === NULL || $page == -1;
+  }
+
+  /**
+   * The draw:frame element of an image.
+   *
+   * @param string $file
+   *   Name of the image in Pictures/.
+   * @param string $anchor
+   *   Anchor attributes.
+   * @param string $width
+   *   Width, with its unit.
+   * @param string $height
+   *   Height, with its unit.
+   *
+   * @return string
+   *   The XML of the frame.
+   */
+  private function frameXml(string $file, string $anchor, string $width, string $height): string {
+    $frameName = strtok($file, '.');
+    return <<<IMG
+<draw:frame draw:style-name="fr1" draw:name="$frameName" {$anchor} svg:width="{$width}" svg:height="{$height}" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
+IMG;
+  }
+
+  /**
+   * Throws an exception when a variable is not in the document.
+   *
+   * @param string $key
+   *   Name of the variable.
+   *
+   * @throws \Odtphp\Exceptions\OdfException
+   *   When the variable is not found.
+   */
+  private function assertVariableExists($key): void {
+    if (!$this->variableExists($key)) {
+      throw new OdfException("var $key not found in the document");
+    }
   }
 
   /**
@@ -467,12 +629,8 @@ IMG;
    *   The Odf document so you can chain functions.
    */
   public function setImageMm($key, $value, $page = -1, $width = NULL, $height = NULL, $offsetX = 0, $offsetY = 0): self {
-    $filename = strtok(strrchr($value, '/'), '/.');
-    $file = substr(strrchr($value, '/'), 1);
-    $size = @getimagesize($value);
-    if ($size === FALSE) {
-      throw new OdfException("Invalid image");
-    }
+    $this->assertVariableExists($key);
+    [$file, $size] = $this->registerImage((string) $value);
 
     if (!$width && !$height) {
       // Convert pixels to mm (1 inch = 25.4 mm, 1 inch = 96 pixels)
@@ -480,23 +638,24 @@ IMG;
       $width = $size[0] * $mmPerPixel;
       $height = $size[1] * $mmPerPixel;
     }
+    elseif (!$height) {
+      $height = $width * $size[1] / $size[0];
+    }
+    elseif (!$width) {
+      $width = $height * $size[0] / $size[1];
+    }
 
     // Format to 2 decimal places.
-    $width = number_format($width, 2, '.', '');
-    $height = number_format($height, 2, '.', '');
-    $offsetX = number_format($offsetX, 2, '.', '');
-    $offsetY = number_format($offsetY, 2, '.', '');
+    $width = number_format((float) $width, 2, '.', '');
+    $height = number_format((float) $height, 2, '.', '');
+    $offsetX = number_format((float) $offsetX, 2, '.', '');
+    $offsetY = number_format((float) $offsetY, 2, '.', '');
 
-    $anchor = $page == -1 ? 'text:anchor-type="as-char"' :
+    $anchor = $this->isInline($page) ? 'text:anchor-type="as-char"' :
         "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetX}mm\" svg:y=\"{$offsetY}mm\"";
 
-    $xml = <<<IMG
-<draw:frame draw:style-name="fr1" draw:name="$filename" {$anchor} svg:width="{$width}mm" svg:height="{$height}mm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
-IMG;
-
-    $this->images[$value] = $file;
     $this->manifestVars[] = $file;
-    $this->setVars($key, $xml, FALSE);
+    $this->setVars($key, $this->frameXml($file, $anchor, "{$width}mm", "{$height}mm"), FALSE);
     return $this;
   }
 
@@ -524,16 +683,20 @@ IMG;
    *   The Odf document so you can chain functions.
    */
   public function setImagePixel($key, $value, $page = -1, $width = NULL, $height = NULL, $offsetX = 0, $offsetY = 0): self {
-    $filename = strtok(strrchr($value, '/'), '/.');
-    $file = substr(strrchr($value, '/'), 1);
-    $size = @getimagesize($value);
-    if ($size === FALSE) {
-      throw new OdfException("Invalid image");
-    }
+    $this->assertVariableExists($key);
+    [$file, $size] = $this->registerImage((string) $value);
 
     if (!$width && !$height) {
       [$width, $height] = $size;
     }
+    elseif (!$height) {
+      $height = $width * $size[1] / $size[0];
+    }
+    elseif (!$width) {
+      $width = $height * $size[0] / $size[1];
+    }
+    $offsetX ??= 0;
+    $offsetY ??= 0;
 
     // Convert pixels to mm (1 inch = 25.4 mm, 1 inch = 96 pixels)
     $mmPerPixel = 25.4 / 96;
@@ -548,16 +711,11 @@ IMG;
     $offsetXMm = number_format($offsetXMm, 2, '.', '');
     $offsetYMm = number_format($offsetYMm, 2, '.', '');
 
-    $anchor = $page == -1 ? 'text:anchor-type="as-char"' :
+    $anchor = $this->isInline($page) ? 'text:anchor-type="as-char"' :
         "text:anchor-type=\"page\" text:anchor-page-number=\"{$page}\" svg:x=\"{$offsetXMm}mm\" svg:y=\"{$offsetYMm}mm\"";
 
-    $xml = <<<IMG
-<draw:frame draw:style-name="fr1" draw:name="$filename" {$anchor} svg:width="{$widthMm}mm" svg:height="{$heightMm}mm" draw:z-index="3"><draw:image xlink:href="Pictures/$file" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>
-IMG;
-
-    $this->images[$value] = $file;
     $this->manifestVars[] = $file;
-    $this->setVars($key, $xml, FALSE);
+    $this->setVars($key, $this->frameXml($file, $anchor, "{$widthMm}mm", "{$heightMm}mm"), FALSE);
     return $this;
   }
 
@@ -620,9 +778,11 @@ IMG;
     if (!array_key_exists($segment->getName(), $this->segments)) {
       throw new OdfException($segment->getName() . ' cannot be parsed, has it been set yet?');
     }
-    $string = $segment->getName();
+    $string = preg_quote($segment->getName(), '@');
     $reg = '@\[!--\sBEGIN\s' . $string . '\s--\](.*)\[!--.+END\s' . $string . '\s--\]@smU';
-    $this->contentXml = preg_replace($reg, $segment->getXmlParsed(), $this->contentXml);
+    // A callback, so that "$1" or "\1" in the values are not read as back references.
+    $parsed = $segment->getXmlParsed();
+    $this->contentXml = (string) preg_replace_callback($reg, static fn(): string => $parsed, $this->contentXml);
     foreach ($segment->manifestVars as $val) {
       // Copy all segment image names into current array.
       $this->manifestVars[] = $val;
@@ -670,8 +830,9 @@ IMG;
    *   TRUE when segment exists, FALSE otherwise.
    */
   public function segmentExists($segment): bool {
-    $reg = "#\[!--\sBEGIN\s$segment\s--](.*?)\[!--\sEND\s$segment\s--]#smU";
-    return preg_match($reg, html_entity_decode($this->contentXml), $m) != 0;
+    $quoted = preg_quote((string) $segment, '#');
+    $reg = "#\[!--\sBEGIN\s$quoted\s--](.*?)\[!--\sEND\s$quoted\s--]#smU";
+    return preg_match($reg, $this->contentXml) === 1;
   }
 
   /**
@@ -690,8 +851,10 @@ IMG;
     if (array_key_exists($segment, $this->segments)) {
       return $this->segments[$segment];
     }
-    $reg = "#\[!--\sBEGIN\s$segment\s--\](.*?)\[!--\sEND\s$segment\s--\]#smU";
-    if (preg_match($reg, html_entity_decode($this->contentXml), $m) == 0) {
+    $quoted = preg_quote((string) $segment, '#');
+    $reg = "#\[!--\sBEGIN\s$quoted\s--\](.*?)\[!--\sEND\s$quoted\s--\]#smU";
+    // The XML is not decoded: "&amp;" or "&lt;" in the segment must stay escaped.
+    if (preg_match($reg, $this->contentXml, $m) == 0) {
       throw new OdfException("'$segment' segment not found in the document");
     }
     $this->segments[$segment] = new Segment($segment, $m[1], $this);
@@ -755,27 +918,7 @@ IMG;
     if (!$this->file->addFromString('content.xml', $this->contentXml) || !$this->file->addFromString('styles.xml', $this->stylesXml)) {
       throw new OdfException('Error during file export addFromString');
     }
-    // Find second last newline in the manifest.xml file.
-    $lastpos = strrpos($this->manifestXml, "\n", -15);
-    $manifdata = "";
-
-    // Enter all images description in $manifdata variable.
-    foreach ($this->manifestVars as $val) {
-      $ext = substr(strrchr($val, '.'), 1);
-      $manifdata = $manifdata . '<manifest:file-entry manifest:media-type="image/' . $ext . '" manifest:full-path="Pictures/' . $val . '"/>' . "\n";
-    }
-
-    // Place content of $manifdata variable in manifest.xml file at appropriate place.
-    $replace = '<manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>';
-    if ((strlen($manifdata) > 0) && (strpos($this->manifestXml, $replace) !== FALSE)) {
-      $this->manifestXml = str_replace($replace,
-        $replace . "\n" . $manifdata, $this->manifestXml);
-    }
-    else {
-      // This branch is a fail-safe but normally should not be used.
-      $this->manifestXml = substr_replace($this->manifestXml, "\n" . $manifdata, $lastpos + 1, 0);
-    }
-    if (!$this->file->addFromString('META-INF/manifest.xml', $this->manifestXml)) {
+    if (!$this->file->addFromString('META-INF/manifest.xml', $this->buildManifest())) {
       throw new OdfException('Error during manifest file export');
     }
     foreach ($this->images as $imageKey => $imageValue) {
@@ -783,6 +926,39 @@ IMG;
     }
     // Seems to bug on windows CLI sometimes.
     $this->file->close();
+  }
+
+  /**
+   * The manifest of the template, plus one entry per added image.
+   *
+   * Always built from the manifest of the template, so that saving twice
+   * doesn't declare the images twice. The entries are added before the closing
+   * tag, whatever the layout of the manifest (one line, attribute order...).
+   *
+   * @throws \Odtphp\Exceptions\OdfException
+   *   When the manifest has no closing tag.
+   *
+   * @return string
+   *   The content of META-INF/manifest.xml.
+   */
+  private function buildManifest(): string {
+    $entries = '';
+    foreach ($this->images as $name) {
+      if (!str_contains($this->manifestXml, 'full-path="Pictures/' . $name . '"')) {
+        $entries .= ' <manifest:file-entry manifest:full-path="Pictures/' . $name . '" manifest:media-type="' . $this->imageTypes[$name] . '"/>' . "\n";
+      }
+    }
+    if ($entries === '') {
+      return $this->manifestXml;
+    }
+    if (!preg_match('#</([A-Za-z_][\w.-]*:)?manifest>\s*$#', $this->manifestXml, $match, PREG_OFFSET_CAPTURE)) {
+      throw new OdfException('The closing tag of META-INF/manifest.xml was not found');
+    }
+    $prefix = isset($match[1]) && $match[1][1] >= 0 ? $match[1][0] : '';
+    if ($prefix !== 'manifest:') {
+      $entries = str_replace('manifest:', $prefix, $entries);
+    }
+    return substr($this->manifestXml, 0, $match[0][1]) . $entries . substr($this->manifestXml, $match[0][1]);
   }
 
   /**

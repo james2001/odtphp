@@ -1,6 +1,32 @@
 Changelog
 =========
 
+2.0.1
+-----
+
+Fixes for the issues reported on cybermonde/odtphp (also in 1.0.1).
+
+* Repair the tags that LibreOffice splits with formatting markup: a variable or a segment marker that
+  was partly formatted, spell-checked or retyped was not found
+  ([cybermonde/odtphp#29](https://github.com/cybermonde/odtphp/issues/29)).
+* Images ([#9](https://github.com/cybermonde/odtphp/issues/9), [#14](https://github.com/cybermonde/odtphp/issues/14),
+  [#16](https://github.com/cybermonde/odtphp/issues/16), [#32](https://github.com/cybermonde/odtphp/issues/32)):
+  * each image is declared once in the manifest, before its closing tag, whatever the layout of the manifest:
+    LibreOffice no longer asks to repair the document;
+  * two images with the same file name no longer overwrite each other, and a path without directory
+    (`setImage('logo', 'logo.png')`) no longer throws a `TypeError`;
+  * the exception tells which file is invalid and why;
+  * a missing width or height follows the aspect ratio, and `setImage()` anchored to a page gets a 0 offset
+    by default;
+  * `Segment::merge()` no longer opens the document for every row: the images are added when saving.
+* `Segment::getIterator()` walks through the child segments instead of throwing an exception
+  ([#33](https://github.com/cybermonde/odtphp/issues/33)).
+* `&amp;` or `&lt;` in the static text of a segment made the document unreadable.
+* `$1` or `\1` in a value of a segment was read as a back reference.
+* `meta.xml` is optional: templates without it (it is optional in ODF) threw a `TypeError`.
+* `variableExists()` also finds the variables of the headers and footers (`styles.xml`), like `setVars()`.
+* Fix the form example (missing `<?php` tag, wrong variable names).
+
 2.0.0
 -----
 
