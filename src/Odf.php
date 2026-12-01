@@ -346,13 +346,15 @@ class Odf {
       throw new OdfException("var $key not found in the document");
     }
 
+    // Convert to UTF-8 first: htmlspecialchars() expects UTF-8.
+    if ($charset !== 'UTF-8') {
+      // 'ISO-8859' was the charset name of odtphp 1.x.
+      $value = is_array($value) ? $value : (string) ($value ?? '');
+      $value = mb_convert_encoding($value, 'UTF-8', $charset === 'ISO-8859' ? 'ISO-8859-1' : $charset);
+    }
+
     // Handle encoding.
     $value = $encode ? $this->recursiveHtmlspecialchars($value) : $value;
-
-    // Convert to UTF-8 if not already.
-    if ($charset !== 'UTF-8') {
-      $value = mb_convert_encoding($value, 'UTF-8', $charset);
-    }
 
     $this->vars[$tag] = str_replace("\n", "<text:line-break/>", $value);
     return $this;
@@ -789,10 +791,10 @@ IMG;
    * @param string $configKey
    *   The name of the configuration variable to retrieve.
    *
-   * @return string
-   *   The requested configuration value.
+   * @return mixed
+   *   The requested configuration value, FALSE when the key does not exist.
    */
-  public function getConfig($configKey): string {
+  public function getConfig($configKey): mixed {
     if (array_key_exists($configKey, $this->config)) {
       return $this->config[$configKey];
     }

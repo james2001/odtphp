@@ -222,8 +222,10 @@ class Segment implements \IteratorAggregate, \Countable {
     if (strpos($this->xml, $this->odf->getConfig('DELIMITER_LEFT') . $key . $this->odf->getConfig('DELIMITER_RIGHT')) === FALSE) {
       throw new SegmentException("var $key not found in {$this->getName()}");
     }
-    $value = $encode ? htmlspecialchars($value) : $value;
-    $value = ($charset != 'UTF-8') ? mb_convert_encoding($value, 'UTF-8', $charset) : $value;
+    // Convert to UTF-8 first: htmlspecialchars() expects UTF-8.
+    // 'ISO-8859' was the charset name of odtphp 1.x.
+    $value = ($charset != 'UTF-8') ? mb_convert_encoding((string) ($value ?? ''), 'UTF-8', $charset === 'ISO-8859' ? 'ISO-8859-1' : $charset) : $value;
+    $value = $encode ? htmlspecialchars((string) ($value ?? '')) : $value;
     $this->vars[$this->odf->getConfig('DELIMITER_LEFT') . $key . $this->odf->getConfig('DELIMITER_RIGHT')] = str_replace("\n", "<text:line-break/>", $value);
     return $this;
   }
